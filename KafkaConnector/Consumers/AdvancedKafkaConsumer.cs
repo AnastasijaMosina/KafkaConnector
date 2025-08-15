@@ -1,8 +1,5 @@
 ﻿using Confluent.Kafka;
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -32,72 +29,64 @@ namespace KafkaConnector.Consumers
             Console.WriteLine();
 
             Console.WriteLine("=== ADVANCED CONSUMER CONFIGURATION ===");
-            foreach (var config in _config)
+            foreach (var prop in _config.GetType().GetProperties())
             {
-                Console.WriteLine($"{config.Key}: {config.Value}");
-            }
-            Console.WriteLine();
-
-            var cts = new CancellationTokenSource();
-            Console.CancelKeyPress += (_, e) => {
-                e.Cancel = true;
-                cts.Cancel();
-            };
-
-            try
-            {
-                var messageCount = 0;
-                Console.WriteLine("Advanced consumer started. Waiting for messages... (Simulated)");
-
-                while (!cts.Token.IsCancellationRequested)
+                if (prop.CanRead) // Ensure the property has a get accessor
                 {
-                    try
-                    {
-                        // Simulate receiving messages every 2 seconds
-                        await Task.Delay(2000, cts.Token);
-
-                        messageCount++;
-                        await ProcessMessage(messageCount);
-                    }
-                    catch (TaskCanceledException)
-                    {
-                        break;
-                    }
-                    catch (Exception e)
-                    {
-                        Console.WriteLine($"Processing error: {e.Message}");
-                    }
+                    var value = prop.GetValue(_config, null);
+                    if (value != null)
+                        Console.WriteLine($"{prop.Name}: {value}");
                 }
             }
-            catch (OperationCanceledException)
-            {
-                Console.WriteLine("Shutting down advanced consumer...");
-            }
-            finally
-            {
-                Console.WriteLine("Advanced consumer closed.");
-            }
-        }
-
-        private async Task ProcessMessage(int messageId)
-        {
-            var key = $"key-{messageId}";
-            var value = $"Advanced message {messageId} from quickstart-events";
-            var partition = messageId % 3;
-            var offset = messageId * 15;
-
-            Console.WriteLine($"[Advanced] Key: {key}");
-            Console.WriteLine($"[Advanced] Value: {value}");
-            Console.WriteLine($"[Advanced] Partition: {partition}");
-            Console.WriteLine($"[Advanced] Offset: {offset}");
-            Console.WriteLine($"[Advanced] Timestamp: {DateTime.UtcNow}");
-
-            // Simulate processing time
-            await Task.Delay(100);
-
-            Console.WriteLine($"[Advanced] Message processed successfully");
-            Console.WriteLine($"[Advanced] Manually committed offset {offset}");
             Console.WriteLine();
+
+            using (var consumer = new ConsumerBuilder<string, string>(_config).Build())
+            {
+                consumer.Subscribe(topicName);
+
+                var cts = new CancellationTokenSource();
+                Console.CancelKeyPress += (_, e) => {
+                    e.Cancel = true;
+                    cts.Cancel();
+                };
+
+                try
+                {
+                    Console.WriteLine("Advanced consumer started. Waiting for messages...");
+                    while (!cts.Token.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            var cr = consumer.Consume(cts.Token);
+
+                            // Print all message details in a single line
+                            Console.WriteLine(
+                                $"[Advanced] Key: {cr.Message.Key ?? "(null)"} | Value: {cr.Message.Value} | Partition: {cr.Partition} | Offset: {cr.Offset} | Timestamp: {cr.Message.Timestamp.UtcDateTime:O}");
+
+                            // Simulate processing time
+                            await Task.Delay(100);
+
+                            // Manually commit offset
+                            consumer.Commit(cr);
+                            Console.WriteLine($"[Advanced] Message processed successfully | Manually committed offset {cr.Offset}");
+                            Console.WriteLine();
+                        }
+                        catch (ConsumeException e)
+                        {
+                            Console.WriteLine($"Consume error: {e.Error.Reason}");
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    Console.WriteLine("Shutting down advanced consumer...");
+                }
+                finally
+                {
+                    consumer.Close();
+                    Console.WriteLine("Advanced consumer closed.");
+                }
+            }
         }
     }
 }
